@@ -139,7 +139,7 @@ This is not frontmatter. Discovery must establish origin independently, canonica
 
 `selectAgentDefinition(candidates)` accepts same-name definitions in host-defined low-to-high precedence order, returns one whole definition, and never merges content or grants. Any project or unprovenanced shadow of a trusted Copilot or Claude role fails even when the shadow omits `runner`. Ordinary Pi precedence remains last-candidate-wins. Consumers must collect *all* same-name candidates before selection; passing only an already-selected project winner defeats shadow detection.
 
-Only global-user and installed-package definitions can declare `runner: copilot`, `runner: claude` or native policy. Supported fields:
+Only global-user and installed-package definitions can declare a non-Pi runner or native policy. The explicit native permission policy for `runner: copilot` or `runner: claude` uses these fields:
 
 ```yaml
 runner: copilot
@@ -159,6 +159,10 @@ mcp:
 ```
 
 The native policy is normalized as `definition.native` with `runnerVersion`, `workspaceTrust`, `allow`, `deny`, and `mcp`. Explicit arrays (including empty arrays) express grants, not implicit allow-all. MCP server objects support only `command`, `args` and optional string-valued `env`. The declarations are trusted-job permissions, **not an OS sandbox**. Pi tools/deny-tools/provider and CLI command/argv controls conflict with native mode. Fork, retained/interactive mode and auto-exit=false fail. There is no model-facing native command, permission or trust override. Shared model/thinking overrides retain their documented precedence; thinking uses the existing public vocabulary.
+
+### Harness-managed permissions
+
+Trusted one-shot definitions can use `runner: claude` or `runner: agy` with `permission-policy: harness`, a pinned `runner-version`, a native `model` ID, `auto-exit: true` and `interactive: false`. The body is task guidance, not an enforced instruction. This uses `definition.delegated`, not `definition.native`. Tool allow/deny rules, MCP bindings, workspace-trust grants, and Pi tool, thinking, skill and system-prompt controls are rejected rather than silently dropped. Project definitions cannot declare or shadow these roles. A host that does not support this delegated mode must reject it; one-shot definitions convey no managed resume authority.
 
 `bindNativeMcp(policy, context)` substitutes only `{home}`, `{node}`, `{parentCwd}`, `{managedSessionId}` and `{env.PI_TODO_PATH}`. Context supplies these as `home`, `node`, `parentCwd`, `managedSessionId`, `todoPathLiteral`. All five must be strings without NUL; only `todoPathLiteral` may be blank, even when a template does not reference the other fields. The Pi host captures its override once; `todoPathLiteral` must be the captured value or `""` when absent. Unknown/malformed placeholders fail. Replacement is one-pass: braces, shell syntax and whitespace inside captured values stay literal. The helper does not read environment variables, evaluate shell, spawn anything, or split argv. Hosts must pass command/args directly to their native API, never through an interpolated shell command.
 

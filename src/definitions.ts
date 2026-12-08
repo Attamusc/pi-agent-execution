@@ -16,7 +16,8 @@ export type AgentDefinitionPolicy = Readonly<{
   requiredFields: readonly ("name" | "description")[];
 }>;
 
-export type AgentRunner = "pi" | "copilot" | "claude";
+export type AgentRunner = "pi" | "copilot" | "claude" | "agy";
+export type DelegatedAgentPolicy = Readonly<{ runnerVersion: string }>;
 
 // Supplied by host discovery, never taken from frontmatter. Paths must already
 // have been canonicalized by that host; this library performs no filesystem IO.
@@ -44,6 +45,7 @@ export type NormalizedAgentDefinition = Readonly<{
   runner?: AgentRunner;
   origin?: DefinitionOrigin;
   native?: NativeAgentPolicy;
+  delegated?: DelegatedAgentPolicy;
   description?: string;
   model?: string;
   thinking?: ThinkingLevel;
@@ -155,7 +157,7 @@ export function parseAgentDefinition(
     const value = field === "name" ? name : description;
     if (value === undefined) diagnostics.push({ path: source.path, field, message: `Required field '${field}' is missing` });
   }
-  let nativeFields: Pick<NormalizedAgentDefinition, "runner" | "origin" | "native"> = {};
+  let nativeFields: ReturnType<typeof parseRunnerPolicy> = {};
   try {
     nativeFields = parseRunnerPolicy(frontmatterValues, source.origin);
   } catch (error) {
@@ -182,7 +184,7 @@ export function parseAgentDefinition(
   return { ok: true, definition, diagnostics };
 }
 
-const nativeKeys = new Set(["runner", "runner-version", "workspace-trust", "native-allow", "native-deny", "native-tools", "permission-mode", "mcp"]);
+const nativeKeys = new Set(["runner", "runner-version", "workspace-trust", "native-allow", "native-deny", "native-tools", "permission-mode", "mcp", "permission-policy"]);
 
 function canonicalAbsolute(value: string): boolean {
   return value.startsWith("/") && !value.includes("\\") && !value.includes("\0") &&
@@ -213,10 +215,32 @@ function strings(value: unknown, field: string): readonly string[] {
   return value;
 }
 
-function parseRunnerPolicy(values: Record<string, unknown>, origin?: DefinitionOrigin): Pick<NormalizedAgentDefinition, "runner" | "origin" | "native"> {
+function parseRunnerPolicy(values: Record<string, unknown>, origin?: DefinitionOrigin): Pick<NormalizedAgentDefinition, "runner" | "origin" | "native" | "delegated"> {
   if (origin !== undefined) validateDefinitionOrigin(origin);
   const runner = values.runner;
-  if (runner !== undefined && runner !== "pi" && runner !== "copilot" && runner !== "claude") throw new TypeError(`Unknown runner '${String(runner)}'`);
+  if (runner !== undefined && runner !== "pi" && runner !== "copilot" && runner !== "claude" && runner !== "agy") throw new TypeError(`Unknown runner '${String(runner)}'`);
+  if (Object.hasOwn(values, "permission-policy")) {
+    if (values["permission-policy"] !== "harness" || (runner !== "claude" && runner !== "agy")) {
+      throw new TypeError("permission-policy: harness requires runner: claude or agy");
+    }
+    requireTrustedNativeOrigin(origin);
+    if (values["auto-exit"] !== true || values.interactive !== false || (values["session-mode"] !== undefined && values["session-mode"] !== "new")) {
+      throw new TypeError("Delegated jobs require auto-exit: true, interactive: false and a new session");
+    }
+    for (const field of ["workspace-trust", "native-allow", "native-deny", "native-tools", "permission-mode", "mcp",
+      "tools", "deny-tools", "spawning", "provider", "cli", "command", "args", "argv", "skill", "skills", "thinking", "system-prompt"]) {
+      if (Object.hasOwn(values, field)) throw new TypeError(`Harness permissions cannot honor '${field}'`);
+    }
+    const runnerVersion = values["runner-version"];
+    if (typeof runnerVersion !== "string" || !/^\d+\.\d+\.\d+$/.test(runnerVersion)) {
+      throw new TypeError("Delegated jobs require a pinned runner-version");
+    }
+    if (typeof values.model !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(values.model)) {
+      throw new TypeError("Delegated jobs require a native model ID");
+    }
+    return { runner, origin: structuredClone(origin!), delegated: { runnerVersion } };
+  }
+  if (runner === "agy") throw new TypeError("AGY requires permission-policy: harness");
   const privileged = [...nativeKeys].some((key) => key !== "runner" && Object.hasOwn(values, key));
   if (privileged && runner !== "copilot" && runner !== "claude") throw new TypeError("Native policy requires runner: copilot or claude");
   if (runner !== "copilot" && runner !== "claude") return { ...(runner === undefined ? {} : { runner }), ...(origin === undefined ? {} : { origin: structuredClone(origin) }) };
@@ -276,9 +300,9 @@ export function selectAgentDefinition(candidates: readonly NormalizedAgentDefini
   if (new Set(candidates.map((candidate) => candidate.name)).size !== 1) throw new TypeError("Definition candidates must have the same name");
   for (const candidate of candidates) {
     if (candidate.origin) validateDefinitionOrigin(candidate.origin);
-    if (candidate.runner === "copilot" || candidate.runner === "claude" || candidate.native) requireTrustedNativeOrigin(candidate.origin);
+    if (candidate.runner === "copilot" || candidate.runner === "claude" || candidate.runner === "agy" || candidate.native || candidate.delegated) requireTrustedNativeOrigin(candidate.origin);
   }
-  if (candidates.some((candidate) => candidate.runner === "copilot" || candidate.runner === "claude") && candidates.some((candidate) => candidate.origin?.kind === "project" || !candidate.origin)) {
+  if (candidates.some((candidate) => candidate.runner === "copilot" || candidate.runner === "claude" || candidate.runner === "agy") && candidates.some((candidate) => candidate.origin?.kind === "project" || !candidate.origin)) {
     throw new TypeError("Project or unprovenanced shadow of a trusted native role is forbidden");
   }
   return candidates[candidates.length - 1];
