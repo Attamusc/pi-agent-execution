@@ -61,6 +61,37 @@ test("legacy CLI review metadata stays available but cannot silently resolve as 
   assert.throws(() => api.resolveAgentLaunchIntent(legacy, "Review", "/caller"), /CLI/);
 });
 
+for (const runner of ["claude", "agy"]) {
+  const delegatedYaml = `runner: ${runner}\npermission-policy: harness\nrunner-version: 1.2.3\nauto-exit: true\ninteractive: false\nmodel: model-id`;
+  test(`${runner} can explicitly use harness permissions without an enforced policy`, () => {
+    const result = parse(delegatedYaml);
+    assert.equal(result.ok, true);
+    assert.equal(result.definition.runner, runner);
+    assert.deepEqual(result.definition.delegated, { runnerVersion: "1.2.3" });
+    assert.equal(result.definition.native, undefined);
+    assert.equal(result.definition.metadata["permission-policy"], undefined);
+    const intent = api.resolveAgentLaunchIntent(result.definition, "Please inspect only", "/caller");
+    assert.equal(intent.runner, runner);
+    assert.equal(intent.task, "Please inspect only");
+    assert.throws(() => api.resolveAgentLaunchIntent(result.definition, "Task", "/caller", { tools: ["read"] }), /harness permissions/);
+  });
+  test(`${runner} does not silently downgrade enforced restrictions or accept project authority`, () => {
+    for (const field of ["native-tools: []", "native-allow: []", "native-deny: []", "permission-mode: plan", "workspace-trust: existing", "tools: read", "deny-tools: shell", "spawning: false", "mcp: {}", "skills: tdd", "thinking: low", "system-prompt: append"]) {
+      assert.equal(parse(`${delegatedYaml}\n${field}`).ok, false, field);
+    }
+    const projectOrigin = { kind: "project", canonicalPath: "/project/worker.md", canonicalRoot: "/project" };
+    assert.equal(parse(delegatedYaml, projectOrigin).ok, false);
+    const trusted = parse(delegatedYaml).definition;
+    assert.throws(() => api.selectAgentDefinition([trusted, parse("description: shadow", projectOrigin).definition]), /shadow/i);
+  });
+}
+
+test("AGY requires explicit harness permissions and Pi cannot opt into them", () => {
+  assert.equal(parse("runner: agy").ok, false);
+  assert.equal(parse("runner: pi\npermission-policy: harness").ok, false);
+  assert.equal(parse("runner: copilot\npermission-policy: harness").ok, false);
+});
+
 test("precedence rejects project shadows of trusted native roles without policy merging", () => {
   const trusted = parse(nativeYaml).definition;
   const project = parse("description: Project body", { kind: "project", canonicalPath: "/project/worker.md", canonicalRoot: "/project" }).definition;

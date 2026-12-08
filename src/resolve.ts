@@ -37,8 +37,18 @@ export function resolveAgentLaunchIntent(
 ): AgentLaunchIntent {
   if (definition.metadata.cli !== undefined && definition.metadata.cli !== "pi") throw new TypeError("Legacy CLI review metadata requires its separate consumer route");
   const runner = definition.runner ?? "pi";
-  if (runner !== "pi" && runner !== "copilot" && runner !== "claude") throw new TypeError("Unknown runner");
-  if (runner === "copilot" || runner === "claude") {
+  if (runner !== "pi" && runner !== "copilot" && runner !== "claude" && runner !== "agy") throw new TypeError("Unknown runner");
+  if (definition.delegated) {
+    requireTrustedNativeOrigin(definition.origin);
+    if ((runner !== "claude" && runner !== "agy") || definition.native || definition.metadata.interactive !== false || definition.metadata["auto-exit"] !== true) {
+      throw new TypeError("Invalid harness permissions profile");
+    }
+    if (definition.tools !== undefined || definition.thinking !== undefined || definition.skills !== undefined || definition.systemPrompt?.mode !== undefined ||
+        overrides.tools !== undefined || overrides.thinking !== undefined || overrides.model !== undefined || overrides.skills !== undefined || overrides.systemPrompt !== undefined) {
+      throw new TypeError("Delegated jobs with harness permissions do not accept Pi controls");
+    }
+  } else if (runner === "agy") throw new TypeError("AGY requires harness permissions");
+  else if (runner === "copilot" || runner === "claude") {
     requireTrustedNativeOrigin(definition.origin);
     if (!definition.native) throw new TypeError("Missing native policy");
     if (overrides.tools !== undefined || definition.tools !== undefined) throw new TypeError(`${runner} does not support Pi tools`);
@@ -142,7 +152,7 @@ export function resolveManagedNativeResume(
   requireTrustedNativeOrigin(trusted.definition.origin);
   if (!validNativeSelector(record.reference) ||
       !validLiteral(record.reference.cwd) || !record.reference.cwd.startsWith("/") ||
-      trusted.definition.runner !== record.reference.runner || !trusted.definition.native ||
+      trusted.definition.runner !== record.reference.runner || !trusted.definition.native || trusted.definition.delegated ||
       !record.bindings || record.bindings.managedSessionId !== record.reference.managedSessionId) throw new TypeError("Invalid native session record or runner");
   validateSkillSnapshots(record.skills);
   // Copy only captured scope data. Runtime values from records are never read,
